@@ -17,6 +17,27 @@ type Client(apiKey: string, blog: Blog) =
   /// The assembly version.
   static let version = nonNull (typeof<Client>.Assembly.GetName().Version)
 
+  /// Gets the value of the HTTP header with the specified name.
+  static let getHttpHeader (headers: HttpResponseHeaders) (name: string): string option =
+    match headers.TryGetValues name with
+    | false, _ -> None
+    | true, header ->
+      match header with
+      | null -> None
+      | values when Seq.isEmpty values -> None
+      | values -> values |> Seq.head |> Some
+
+  /// Serializes the HTTP content of the specified result to a string.
+  static let readHttpContent (result: Result<HttpResponseMessage, HttpRequestException>): Async<Result<string, HttpRequestException>> = async {
+    match result with
+    | Error error -> return Error error
+    | Ok disposable ->
+      use response = disposable
+      let! cancellationToken = Async.CancellationToken
+      let! content = response.Content.ReadAsStringAsync cancellationToken |> Async.Await
+      return Ok content
+  }
+
   /// Value indicating whether this object has been disposed.
   let mutable disposed = false
 
@@ -54,7 +75,7 @@ type Client(apiKey: string, blog: Blog) =
       match! response.Content.ReadAsStringAsync cancellationToken |> Async.Await with
       | "false" -> return Ok Ham
       | _ ->
-        match Client.GetHttpHeader response.Headers "X-akismet-pro-tip" with
+        match getHttpHeader response.Headers "X-akismet-pro-tip" with
         | Some header when header = "discard" -> return Ok PervasiveSpam
         | _ -> return Ok Spam
   }
@@ -66,7 +87,7 @@ type Client(apiKey: string, blog: Blog) =
   /// Submits the specified comment that was incorrectly marked as spam but should not have been.
   member this.AsyncSubmitHam(comment: Comment): Async<Result<unit, HttpRequestException>> = async {
     let! result = this.AsyncPost("1.1/submit-ham", comment.ToDictionary())
-    match! Client.ReadHttpContent result with
+    match! readHttpContent result with
     | Error error -> return Error error
     | Ok content -> return match content with Thanks -> Ok () | _ -> Error (HttpRequestException "Invalid server response.")
   }
@@ -78,7 +99,7 @@ type Client(apiKey: string, blog: Blog) =
   /// Submits the specified comment that was not marked as spam but should have been.
   member this.AsyncSubmitSpam(comment: Comment): Async<Result<unit, HttpRequestException>> = async {
     let! result = this.AsyncPost("1.1/submit-spam", comment.ToDictionary())
-    match! Client.ReadHttpContent result with
+    match! readHttpContent result with
     | Error error -> return Error error
     | Ok content -> return match content with Thanks -> Ok () | _ -> Error (HttpRequestException "Invalid server response.")
   }
@@ -90,7 +111,7 @@ type Client(apiKey: string, blog: Blog) =
   /// Checks the API key against the service database, and returns a value indicating whether it is valid.
   member this.AsyncVerifyKey(): Async<Result<bool, HttpRequestException>> = async {
     let! result = this.AsyncPost "1.1/verify-key"
-    match! Client.ReadHttpContent result with
+    match! readHttpContent result with
     | Error error -> return Error error
     | Ok content -> return Ok (content = "valid")
   }
@@ -121,35 +142,14 @@ type Client(apiKey: string, blog: Blog) =
       response.EnsureSuccessStatusCode() |> ignore<HttpResponseMessage>
 
       let statusCode = HttpStatusCode.BadRequest
-      match Client.GetHttpHeader response.Headers "X-akismet-alert-msg" with
+      match getHttpHeader response.Headers "X-akismet-alert-msg" with
       | None -> ()
       | Some header -> raise (HttpRequestException(header, null, statusCode))
-      match Client.GetHttpHeader response.Headers "X-akismet-debug-help" with
+      match getHttpHeader response.Headers "X-akismet-debug-help" with
       | None -> ()
       | Some header -> raise (HttpRequestException(header, null, statusCode))
 
       return Ok response
     with
       :? HttpRequestException as ex -> return Error ex
-  }
-
-  /// Gets the value of the HTTP header with the specified name.
-  static member private GetHttpHeader(headers: HttpResponseHeaders) (name: string): string option =
-    match headers.TryGetValues name with
-    | false, _ -> None
-    | true, header ->
-      match header with
-      | null -> None
-      | values when Seq.isEmpty values -> None
-      | values -> values |> Seq.head |> Some
-
-  /// Serializes the HTTP content of the specified result to a string.
-  static member private ReadHttpContent(result: Result<HttpResponseMessage, HttpRequestException>) = async {
-    match result with
-    | Error error -> return Error error
-    | Ok disposable ->
-      use response = disposable
-      let! cancellationToken = Async.CancellationToken
-      let! content = response.Content.ReadAsStringAsync cancellationToken |> Async.Await
-      return Ok content
   }
