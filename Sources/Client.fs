@@ -5,7 +5,6 @@ open System
 open System.Collections.Generic
 open System.Net
 open System.Net.Http
-open System.Net.Http.Headers
 
 /// Submits comments to the Akismet service.
 type Client(apiKey: string, blog: Blog) =
@@ -18,8 +17,8 @@ type Client(apiKey: string, blog: Blog) =
   static let version = nonNull (typeof<Client>.Assembly.GetName().Version)
 
   /// Gets the value of the HTTP header with the specified name.
-  static let getHttpHeader (headers: HttpResponseHeaders) (name: string): string option =
-    match headers.TryGetValues name with
+  static let getHttpHeader (name: string) (response: HttpResponseMessage): string option =
+    match response.Headers.TryGetValues name with
     | false, _ -> None
     | true, header ->
       match header with
@@ -75,7 +74,7 @@ type Client(apiKey: string, blog: Blog) =
       match! response.Content.ReadAsStringAsync cancellationToken |> Async.Await with
       | "false" -> return Ok Ham
       | _ ->
-        match getHttpHeader response.Headers "X-akismet-pro-tip" with
+        match response |> getHttpHeader "X-akismet-pro-tip" with
         | Some header when header = "discard" -> return Ok PervasiveSpam
         | _ -> return Ok Spam
   }
@@ -142,10 +141,10 @@ type Client(apiKey: string, blog: Blog) =
       response.EnsureSuccessStatusCode() |> ignore<HttpResponseMessage>
 
       let statusCode = HttpStatusCode.BadRequest
-      match getHttpHeader response.Headers "X-akismet-alert-msg" with
+      match response |> getHttpHeader "X-akismet-alert-msg" with
       | None -> ()
       | Some header -> raise (HttpRequestException(header, null, statusCode))
-      match getHttpHeader response.Headers "X-akismet-debug-help" with
+      match response |> getHttpHeader "X-akismet-debug-help" with
       | None -> ()
       | Some header -> raise (HttpRequestException(header, null, statusCode))
 
